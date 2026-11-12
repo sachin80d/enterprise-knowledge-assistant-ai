@@ -1,1 +1,1 @@
-"""Company AI: ingestion, storage and (later) retrieval for the Inazuma Group knowledge base."""
+"""Company AI: ingest -> storage -> index -> retrieval -> query, for the Inazuma Group knowledge base (see README.md)."""

@@ -4,13 +4,13 @@ import types
 
 import pytest
 
-from company_ai.chunking import MAX_CHARS, chunk_document, spans
-from company_ai.embedding import FakeEmbedder
-from company_ai.indexer import Indexer
-from company_ai.pipeline import Ingestor
-from company_ai.retrieve import Retriever, fts_query
-from company_ai.store import DocStore
-from company_ai.vector_index import VectorIndex
+from company_ai.index.chunking import MAX_CHARS, chunk_document, spans
+from company_ai.index.embedding import FakeEmbedder
+from company_ai.index.indexer import Indexer
+from company_ai.ingest.pipeline import Ingestor
+from company_ai.retrieval.retrieve import Retriever, fts_query
+from company_ai.storage.store import DocStore
+from company_ai.index.vector_index import VectorIndex
 
 CTX = types.SimpleNamespace(apex=None)
 LONG = "\n\n".join(f"## Section {i}\n" + " ".join(f"word{i}_{j}" for j in range(150)) for i in range(6))
@@ -204,7 +204,7 @@ def test_replace_is_one_commit_and_drops_vanished_chunks(env):
 
 
 def test_answer_time_window_and_quote_rules():
-    from company_ai.answer import pick_window, quote_in, window_dates
+    from company_ai.query.answer import pick_window, quote_in, window_dates
     assert window_dates("recent", "2026-11-10") == ("2026-10-12", "2026-11-11")
     assert window_dates("none", "2026-11-10") is None
     assert pick_window("recent", "was there a production issue recently?") == "recent"
@@ -227,7 +227,7 @@ def test_retrieval_date_window_filters_both_legs(env):
 
 
 def test_yes_no_evidence_candidates_need_key_words():
-    from company_ai.answer import candidates, key_words
+    from company_ai.query.answer import candidates, key_words
     hits = [{"title": "[SEV1] FiskPay intermittent 504 spike", "text": "We are in a live campaign. It hurts production."},
             {"title": "Weekly notes", "text": "Severity was assessed as sev-1 by the on-call. Unrelated line here."}]
     assert key_words("Was it Sev1?") == {"sev1"}
@@ -239,7 +239,7 @@ def test_yes_no_evidence_candidates_need_key_words():
 
 
 def test_generic_words_are_not_evidence_and_no_needs_negation():
-    from company_ai.answer import NEGATION, key_words
+    from company_ai.query.answer import NEGATION, key_words
     assert key_words("Was this a Sev1 issue?") == {"sev1"}
     assert key_words("Was there a FiskPay incident recently?") == {"fiskpay"}
     assert NEGATION.search("No infra-manager approval was recorded.")

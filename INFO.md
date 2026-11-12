@@ -45,53 +45,46 @@ A synthetic **Group CEO** (`emp_0000`) sits above all three division heads.
 
 ## 3. Folder layout
 
+Code layout since 2026-11-12 (D48): the library is grouped by stage, ingest -> store -> index -> retrieve -> query; `README.md` has the annotated tree. Earlier entries in this log that name a module by its old flat path (`company_ai/planner.py`) were rewritten to the new path.
+
 ```
 company-ai/
-├── INFO.md                  ← this file
-├── .venv/                   ← project Python env (huggingface_hub, datasets, pyarrow, pandas, pypdf, pyyaml, pytest)
-├── company_ai/              ← the library
-│   ├── documents.py         Document shape, make_doc(), content_hash / acl_hash
-│   ├── normalize/           raw record → Document (one module per division) — shared by seed AND feed
-│   │   ├── __init__.py      normalize(ctx, division, source, payload), Context, NORMALIZER_VERSION
-│   │   ├── common.py        dates, names, subtype classifier, safe_join
-│   │   ├── inazuma.py · redwood.py · apex.py
-│   ├── sources.py           walk raw downloads → (division, source, payload)
-│   ├── seedplan.py          seed vs. held-back split (cut-offs)
-│   ├── store.py             DocStore (SQLite): upsert/delete rules, outbox, cursors, dead letters, reconcile
-│   ├── pipeline.py          Ingestor: validate → land raw → normalize → apply (one event at a time)
-│   ├── chunking.py          structure-aware chunker → character spans + embed_text with context header
-│   ├── embedding.py         OllamaEmbedder (nomic-embed-text, task prefixes) + FakeEmbedder for tests
-│   ├── vector_index.py      VectorIndex (LanceDB): vectors + copied ACL/filter columns, replace-by-doc
-│   ├── indexer.py           Indexer: outbox drain + reconcile backfill → chunk → embed/reuse → write
-│   ├── access.py            the access rule as LanceDB filter, SQL filter and Python re-check
-│   └── retrieve.py          Retriever: vector + FTS5 → RRF → ACL re-check → text by offsets
+├── INFO.md · README.md · .gitignore      (git: github.com:sachin80d/company-ai, private; data/ and .venv not tracked)
+├── company_ai/
+│   ├── core/        documents.py, access.py
+│   ├── ingest/      sources.py, seedplan.py, pipeline.py, normalize/ (__init__, common, inazuma, redwood, apex)
+│   ├── storage/     store.py, tables.py
+│   ├── index/       chunking.py, embedding.py, vector_index.py, indexer.py
+│   ├── retrieval/   retrieve.py
+│   ├── query/       catalog.py, collections.py, llm.py, planner.py, answer.py
+│   └── playground/  home.py, query_hints.py
 ├── scripts/
-│   ├── merge_datasets.py    raw → data/unified/*.parquet (batch, via company_ai.normalize)
-│   ├── seed.py              parquet → data/company.db (one-time bulk seed)
-│   ├── make_feed.py         build the simulated live feed (data/feed/)
-│   ├── replay_feed.py       replay the feed through the pipeline (resumable) / --verify
-│   ├── indexer.py           indexer worker: --estimate, --max-docs, --scope subset|all, --watch
-│   └── search.py            hybrid search as a given user (smoke test)
-├── tests/                  40 tests: test_ingestion.py (26) + test_indexing.py (14: chunker, indexer, retrieval/ACL)  (.venv/bin/python -m pytest -q)
-├── data/
-│   ├── raw/                 ← untrusted downloads, never edited
-│   │   ├── enterprisebench/repo/            (235 MB)
-│   │   ├── enterpriserag-bench/             (1.4 GB, HF Parquet: 4 columns only)
-│   │   ├── enterpriserag-bench-repo/repo/   (5.1 GB, full original JSON sources with metadata)
-│   │   └── orgforge/                        (23 MB)
-│   ├── unified/             ← output of the one-time merge (the "seed")
-│   │   ├── documents.parquet   586,602 rows, ~1 GB
-│   │   ├── employees.parquet     1,476 rows
-│   │   ├── hr_records.parquet    1,260 rows
-│   │   └── questions.parquet       678 rows (eval set)
-│   ├── feed/                ← simulated live feed: events.jsonl (23,716 events, 91 MB) + manifest.json
-│   ├── raw_events/          ← landing zone: every received event as-is, <arrival-day>/<event_id>.json
-│   ├── company.db           ← SQLite: documents, bodies, chunk map, FTS, HR, ingestion state
-│   ├── blobs/               ← bodies > 1 MB as content-addressed files (none today)
-│   └── index/               ← LanceDB: table chunks__nomic-embed-text-v1.5__c1 (vectors + ACL copies)
+│   ├── ingest/      merge_datasets.py, seed.py, make_feed.py, replay_feed.py, build_tables.py, migrate_ids_v4.py
+│   ├── index/       indexer.py, search.py
+│   ├── eval/        eval_plans.py
+│   ├── playground/  playground.py, playground_ui.html
+│   └── explore/     peek.py, peek2.py, scan_redwood.py, survey_redwood.py, stats.py
+├── tests/           test_ingestion.py, test_indexing.py, test_tables.py, plan_cases.json, planner_cases.json
+└── data/            raw/, unified/, feed/, raw_events/, company.db, blobs/, index/ (see below; ~26 GB)
 ```
 
-Run order (from the project root): `merge_datasets.py data` → `seed.py data` → `make_feed.py data` → `replay_feed.py data` → `replay_feed.py data --verify` → `indexer.py data` → `search.py data "…" --as <email>`.
+data/ in detail:
+```
+data/
+├── raw/                 ← untrusted downloads, never edited
+│   ├── enterprisebench/repo/            (235 MB)
+│   ├── enterpriserag-bench/             (1.4 GB, HF Parquet: 4 columns only)
+│   ├── enterpriserag-bench-repo/repo/   (5.1 GB, full original JSON sources with metadata)
+│   └── orgforge/                        (23 MB)
+├── unified/             ← output of the one-time merge (the "seed")
+├── feed/                ← live feed: events.jsonl (23,716 events) + manifest.json
+├── raw_events/          ← landing zone: every received event as-is
+├── company.db           ← SQLite: documents, bodies, chunk map, FTS, HR, t_* tables, ingestion state
+├── blobs/               ← bodies > 1 MB as content-addressed files (none today)
+└── index/               ← LanceDB: chunks__nomic-embed-text-v1.5__c1
+```
+
+Run order (from the project root): `scripts/ingest/merge_datasets.py data` → `scripts/ingest/seed.py data` → `scripts/ingest/make_feed.py data` → `scripts/ingest/replay_feed.py data` → `replay_feed.py data --verify` → `scripts/ingest/build_tables.py` → `scripts/index/indexer.py data` → `scripts/index/search.py data "…" --as <email>`.
 
 Rule: Python that reads `data/raw/` runs with `python -I`. The downloads are untrusted, so we never run anything from inside them.
 
@@ -306,7 +299,7 @@ These are only reachable through permission-checked **tools** (MCP layer), never
 | redwood (600) | basic 175 · semantic 125 · metadata 100 · intra_document_reasoning 40 · project_related 40 · constrained 30 · completeness 20 · conflicting_info 20 · info_not_found 20 · miscellaneous 20 · high_level 10 |
 | apex (78) | PERSPECTIVE 30 · SILENCE 27 · COUNTERFACTUAL 21 |
 
-**Derived query tables `t_*` in `company.db` (N37, built 2026-11-10, version t2).** Rebuilt from documents by `scripts/build_tables.py` (17 s); every row except the directory carries `doc_id`, so it inherits that document's access.
+**Derived query tables `t_*` in `company.db` (N37, built 2026-11-10, version t2).** Rebuilt from documents by `scripts/ingest/build_tables.py` (17 s); every row except the directory carries `doc_id`, so it inherits that document's access.
 | Table | Rows | Source | Normalized columns |
 |---|---|---|---|
 | `t_tickets` | 41,874 | Redwood Linear 35,304 + Jira 6,118 (`metadata`), Inazuma IT 162 (record text), Apex Jira 290 (`simulation_snapshot.json`, matched to `apex-<id>` docs) | `state` not_started / in_progress / waiting / blocked / done; `is_open`; `priority` urgent / high / medium / low (raw kept in `priority_raw`); `severity` sev0–sev4; `customer_impact` high / medium / low / none |
@@ -475,7 +468,7 @@ Kept in full so later readers see *why*, including where an earlier answer was c
 - **Weakness:** **31,582** Inazuma records (8 sources) get their position in the JSON file as id (`inz-sale-{i}`). An insertion or reorder upstream shifts every later id → fake updates with content swapped between ids. Fine for a static dataset, not for a live feed. Plus K8 duplicate ids. (An earlier count of ~16.7k missed client, support_chat and product_review.)
 - **Checked 2026-11-07:** 6 of the 8 sources already carry a unique id the normalizer ignored: `client_id` (400/400), `customer_id` (90/90), `product_id` (1,351/1,351), `sales_record_id` (13,510/13,510), `chat_id` (1,000/1,000), `sentiment_id` (13,510/13,510). The other two have unique composite keys: social posts `(emp_id, Title)` 971/971, GitHub `(repo_name, path)` 750/750. No hash fallback needed.
 - **Proposed:** use those keys (normalizer v4) and apply as a migration: old id → delete event, new id → insert, through the store, so the outbox re-indexes only these docs (~31.6k mostly one-chunk docs ≈ 10 min GPU).
-- **Outcome (2026-11-07, D28):** done. Finding: the sequential ids (`sales_record_id`, `chat_id`, `sentiment_id`) equal the file position for every record, so 28,020 ids keep their value and only **3,562** change (posts 971, GitHub 750, clients 400, customers 90, products 1,351). Parity: all 57,876 Inazuma docs have identical content and ACL hashes under v4. Migration `scripts/migrate_ids_v4.py` (N33): 3,561 moved + 1 tombstone carried; 52,999 `source_ref`s rewritten; feed (455 events, 453 manifest keys), `index_scope` and the Parquet remapped; the running indexer processed the 3,562 delete jobs at once (priority 0) and re-indexes the new ids from the outbox (no vector reuse across ids: ~3.6k short chunks). **Proof:** a fresh seed from the remapped Parquet + full feed replay → `VERIFY: PASS`, and the migrated live DB equals that fresh build on (doc_id, content_hash, acl_hash, source_ref) for all 586,512 docs. Backup of the v3 state in `data/backup_v3/` (≈ 5 GB, delete when no longer needed).
+- **Outcome (2026-11-07, D28):** done. Finding: the sequential ids (`sales_record_id`, `chat_id`, `sentiment_id`) equal the file position for every record, so 28,020 ids keep their value and only **3,562** change (posts 971, GitHub 750, clients 400, customers 90, products 1,351). Parity: all 57,876 Inazuma docs have identical content and ACL hashes under v4. Migration `scripts/ingest/migrate_ids_v4.py` (N33): 3,561 moved + 1 tombstone carried; 52,999 `source_ref`s rewritten; feed (455 events, 453 manifest keys), `index_scope` and the Parquet remapped; the running indexer processed the 3,562 delete jobs at once (priority 0) and re-indexes the new ids from the outbox (no vector reuse across ids: ~3.6k short chunks). **Proof:** a fresh seed from the remapped Parquet + full feed replay → `VERIFY: PASS`, and the migrated live DB equals that fresh build on (doc_id, content_hash, acl_hash, source_ref) for all 586,512 docs. Backup of the v3 state in `data/backup_v3/` (≈ 5 GB, delete when no longer needed).
 
 ### E15. Updating chunks in LanceDB (Q, 2026-11-04)
 - LanceDB 0.41 has `update(where, values)` and `merge_insert(key)` (upsert, with `when_not_matched_by_source_delete`). Lance files are immutable, so an update is internally delete + add + new table version (hence `optimize()`).
@@ -685,7 +678,7 @@ Backend `claude:sonnet` (D43): two-call planner unchanged, same 6 questions as E
 - Not yet measured: the 40-question held-out set (`tests/plan_cases.json`, E24) with repeats.
 
 ### E32. E24 held-out set (40 questions, written before tuning) with Claude Sonnet as planner, 2 runs (2026-11-12)
-`scripts/eval_plans.py claude:sonnet --runs 2` (two-call planner, frozen prompt + D44 OR groups; plans scored step by step against the human plan, table steps executed). Strict score: run 1 35/40, run 2 36/40; 35/40 right in both runs, 1 question changed between runs; median 8 s per plan (4 in parallel).
+`scripts/eval/eval_plans.py claude:sonnet --runs 2` (two-call planner, frozen prompt + D44 OR groups; plans scored step by step against the human plan, table steps executed). Strict score: run 1 35/40, run 2 36/40; 35/40 right in both runs, 1 question changed between runs; median 8 s per plan (4 in parallel).
 - Real errors (both runs): "which Redwood deal is the biggest by ARR and what did they say in our calls" and "the client with the highest monthly revenue ... emails with them" -> aggregate max (one number, no record) instead of a list sorted by the metric, limit 1, so the next step has no record to read. (The missing division filter on t_deals is harmless: every deal is Redwood.)
 - Defensible, graded strictly: "any vendor emails this month about licensing?" got one yes/no sub-question; "tell me about Abbeygate Capital" looked up the deal (and client) record before the documents; "boot delay on the Dell Latitude fleet" ran a ticket lookup first in run 1 only.
 - Compare: qwen2.5:7b 2-3/6 on the six phrasings with run-to-run flips; Claude is stable (1 flip in 40) and 5-15x faster per plan on this laptop.
@@ -702,15 +695,15 @@ Backend `claude:sonnet` (D43): two-call planner unchanged, same 6 questions as E
 | ID | Entity | Kind | Physical location | Written by | Read by | Status |
 |---|---|---|---|---|---|---|
 | N1 | Raw downloads | store (immutable) | `data/raw/` | one-time download | N2, N7, citation links via `source_ref` | ✅ |
-| N2 | Source readers | function | `company_ai/sources.py` | | N1 → yields `(division, source, payload)` | ✅ |
-| N3 | Normalizer | function | `company_ai/normalize/` (v3) | | called by N4, N7, N10 | ✅ |
-| N4 | Batch merge | process | `scripts/merge_datasets.py` | | N2 + N3 → N5 | ✅ |
+| N2 | Source readers | function | `company_ai/ingest/sources.py` | | N1 → yields `(division, source, payload)` | ✅ |
+| N3 | Normalizer | function | `company_ai/ingest/normalize/` (v3) | | called by N4, N7, N10 | ✅ |
+| N4 | Batch merge | process | `scripts/ingest/merge_datasets.py` | | N2 + N3 → N5 | ✅ |
 | N5 | Seed snapshot | store | `data/unified/*.parquet` | N4 | N6, N7, eval harness (`questions.parquet`) | ✅ |
-| N6 | Seed loader | process | `scripts/seed.py` | | N5 → N12, N13/N14, N27, N28 | ✅ |
-| N7 | Feed generator (simulated connectors) | process | `scripts/make_feed.py` | | N1, N5, N28 → N8 | ✅ |
+| N6 | Seed loader | process | `scripts/ingest/seed.py` | | N5 → N12, N13/N14, N27, N28 | ✅ |
+| N7 | Feed generator (simulated connectors) | process | `scripts/ingest/make_feed.py` | | N1, N5, N28 → N8 | ✅ |
 | N8 | Event stream + expected-state manifest | queue (file) | `data/feed/events.jsonl`, `manifest.json` | N7 | N9 | ✅ |
-| N9 | Feed replayer (simulated delivery) | process | `scripts/replay_feed.py` | | N8 → N10; `--verify` reads N12 vs manifest | ✅ |
-| N10 | Ingestor | process | `company_ai/pipeline.py` | | validate → N11 → N3 → N12…N18 in one txn | ✅ |
+| N9 | Feed replayer (simulated delivery) | process | `scripts/ingest/replay_feed.py` | | N8 → N10; `--verify` reads N12 vs manifest | ✅ |
+| N10 | Ingestor | process | `company_ai/ingest/pipeline.py` | | validate → N11 → N3 → N12…N18 in one txn | ✅ |
 | N11 | Raw landing | log | `data/raw_events/<day>/<event_id>.json` | N10 (atomic write) | replay / audit; dead-letter `raw_path` | ✅ |
 | N12 | Documents (slim rows) | store | `company.db: documents` | N6, N10 | N19, N20, retriever ACL re-check | ✅ |
 | N13 | Document bodies (≤ 1 MB) | store | `company.db: document_body` | N6, N10 | N20 (chunking), citations | ✅ |
@@ -720,9 +713,9 @@ Backend `claude:sonnet` (D43): two-call planner unchanged, same 6 questions as E
 | N17 | Dead letters | queue (manual) | `company.db: dead_letters` | N10 (invalid / normalize error) | operator; 🔜 retry command | ✅ |
 | N18 | **Index queue (outbox)** | queue | `company.db: index_outbox` | **N10, inside the doc's transaction**: `index` (p1), `acl` (p0), `delete` (p0) | **N20** (security jobs first) | ✅ |
 | N19 | Reconciler | function (query) | `DocStore.reconcile()` | | N12 vs N26 → work list for N20 (backfill + nightly safety net) | ✅ |
-| N20 | Indexer worker | process | `company_ai/indexer.py` + `scripts/indexer.py` (one-shot, or `--watch N` loop; systemd user service later) | | N18 first (security jobs), then N19 within N31 → N21 → N22 → N25, then N23/N24/N26 + jobs done in one txn | ✅ |
-| N21 | Chunker | function | `company_ai/chunking.py` (v1) | | N13/N14 → spans + embed_text (header + chunk) + chunk_hash | ✅ |
-| N22 | Embedder | service | Ollama `nomic-embed-text` v1.5 (768-d) via `company_ai/embedding.py`; `COMPANY_AI_OLLAMA` selects the server | | N21 embed_text (`search_document:` prefix) → unit vectors | ✅ (GPU, ~60–70 chunks/s since 2026-11-07) |
+| N20 | Indexer worker | process | `company_ai/index/indexer.py` + `scripts/index/indexer.py` (one-shot, or `--watch N` loop; systemd user service later) | | N18 first (security jobs), then N19 within N31 → N21 → N22 → N25, then N23/N24/N26 + jobs done in one txn | ✅ |
+| N21 | Chunker | function | `company_ai/index/chunking.py` (v1) | | N13/N14 → spans + embed_text (header + chunk) + chunk_hash | ✅ |
+| N22 | Embedder | service | Ollama `nomic-embed-text` v1.5 (768-d) via `company_ai/index/embedding.py`; `COMPANY_AI_OLLAMA` selects the server | | N21 embed_text (`search_document:` prefix) → unit vectors | ✅ (GPU, ~60–70 chunks/s since 2026-11-07) |
 | N23 | Chunk map | store | `company.db: chunks` (offsets, hash, version) | N20 | N30 (text by offsets) | ✅ (677 rows, smoke run) |
 | N24 | Keyword index | store (index) | `company.db: chunks_fts` (FTS5, contentless; indexes header + chunk text) | N20 | N30 (keyword top-k, bm25) | ✅ |
 | N25 | Vector index | store | LanceDB `data/index/chunks__nomic-embed-text-v1.5__c1` (`chunk_id` + vector + copied ACL/filter columns; brute-force search for now) | N20 | N30 (vector top-k, ACL prefilter); N20 (vector reuse) | ✅ (677 rows) |
@@ -730,17 +723,17 @@ Backend `claude:sonnet` (D43): two-call planner unchanged, same 6 questions as E
 | N27 | People data | store | `company.db: employees`, `hr_records` | N6 | 🔜 MCP HR tools (permission-checked), RBAC identity | ✅ |
 | N28 | Seed manifest | state | `company.db: meta.seed_manifest` (cut-offs, counts) | N6 | N6 (re-run), N7 | ✅ |
 | N29 | Blob GC | function | `DocStore.gc_blobs()` + post-commit release | | N14 vs N12 `body_ref` → deletes orphans | ✅ |
-| N30 | Retriever | function | `company_ai/retrieve.py`: N25 + N24 → RRF (k=60) → ACL re-check on N12 → text from N13/N14 by offsets; CLI `scripts/search.py` | | per query | ✅ (basic) |
-| N31 | Index scope | state | `company.db: index_scope` + `meta.index_scope` (subset definition) | `scripts/indexer.py --scope subset` | N19 (backfill filter) | ✅ (125,377 docs) |
-| N32 | Access rule | function | `company_ai/access.py`: `lance_filter` / `sql_filter` / `can_read` + `user_from_email` (N27) | | N30 | ✅ |
-| N33 | Id migration v3 → v4 | one-off process | `scripts/migrate_ids_v4.py` (map in `data/id_map_v4.json`) | | N28 raw + N12 current rows → upsert new id / delete old id through N10 (jobs in N18), remap N31, feed, Parquet | ✅ ran 2026-11-07 |
-| N34 | Query playground | process | `scripts/playground.py` (web UI on 127.0.0.1:8790 from `scripts/playground_ui.html`: icon rail, greeting + composer, Suggested/Recent/Mentions, Today, This week, chat view with steps/citations, document side panel; `?q=` deep link; or `--console`); hints in `company_ai/query_hints.py`; per-stage timings from `Retriever.search(timings=)`; modes answer (N35) / search only; reference-date field | user | N30 (per query) | ✅ 2026-11-10 |
-| N35 | Answerer | function | `company_ai/answer.py`: `understand()` (LLM, JSON schema) → `pick_window()` → N39 plan + N38 lookup (passage [T]) → N30 with date window → `ANSWER_PROMPT` (main question; [T] first) + `check()` per yes/no part (quote match + judge); `OllamaChat` client, model `llama3.2:3b` (`$COMPANY_AI_LLM`) | N34 | N30, N39 | ✅ 2026-11-10 |
-| N36 | Home cards | function | `company_ai/home.py`: `home()` (recent, mentions = exact participant match, today, 7-day activity by source; all through `sql_filter`, indexed docs only, up to the reference date) + `open_doc()` (side panel; `can_read` re-check) | N34 `/api/home`, `/api/doc` | N12, N27 | ✅ 2026-11-10 |
-| N37 | Query tables `t_*` | state + function | `company_ai/tables.py` `build_tables()` (drop + rebuild in one transaction) via `scripts/build_tables.py`; `t_tickets`, `t_deals`, `t_sales`, `t_clients`, `t_people` (4.5) | manual / after ingestion | N12 + N13 + raw HR / Apex snapshot → `company.db` | ✅ 2026-11-10 |
-| N38 | Catalog + lookup runner | function | `company_ai/catalog.py`: `TABLES` (descriptions, columns, category columns), `catalog_text()` (with live common values), `build_sql()` (allow-listed table / columns / ops / aggregates, parameterized, LIKE escaped, `JOIN documents` + `sql_filter` except the directory, 50-row cap, year/month buckets), `run_lookup()` | N39 | N37 | ✅ 2026-11-10 |
-| N41 | Chat backends | module | `company_ai/llm.py`: `OllamaChat`, `ClaudeCodeChat` (`claude -p`), `OpenAIChat` (OpenAI-compatible), `make_chat(spec)`, `label()` (D43) | N39, answer step | Ollama / Claude Code CLI / OpenAI-compatible server | ✅ 2026-11-12 |
-| N39 | Planner | function | `company_ai/planner.py`: `plan_lookup()` (ticket key → direct lookup; no table cue → skip; else LLM fills `PLAN_SCHEMA` → `clean_spec()` + `apply_cues()` repairs), `identifiers()`, `format_lookup()` → passage [T] | N35 | N38 | ✅ 2026-11-10 |
+| N30 | Retriever | function | `company_ai/retrieval/retrieve.py`: N25 + N24 → RRF (k=60) → ACL re-check on N12 → text from N13/N14 by offsets; CLI `scripts/index/search.py` | | per query | ✅ (basic) |
+| N31 | Index scope | state | `company.db: index_scope` + `meta.index_scope` (subset definition) | `scripts/index/indexer.py --scope subset` | N19 (backfill filter) | ✅ (125,377 docs) |
+| N32 | Access rule | function | `company_ai/core/access.py`: `lance_filter` / `sql_filter` / `can_read` + `user_from_email` (N27) | | N30 | ✅ |
+| N33 | Id migration v3 → v4 | one-off process | `scripts/ingest/migrate_ids_v4.py` (map in `data/id_map_v4.json`) | | N28 raw + N12 current rows → upsert new id / delete old id through N10 (jobs in N18), remap N31, feed, Parquet | ✅ ran 2026-11-07 |
+| N34 | Query playground | process | `scripts/playground/playground.py` (web UI on 127.0.0.1:8790 from `scripts/playground/playground_ui.html`: icon rail, greeting + composer, Suggested/Recent/Mentions, Today, This week, chat view with steps/citations, document side panel; `?q=` deep link; or `--console`); hints in `company_ai/playground/query_hints.py`; per-stage timings from `Retriever.search(timings=)`; modes answer (N35) / search only; reference-date field | user | N30 (per query) | ✅ 2026-11-10 |
+| N35 | Answerer | function | `company_ai/query/answer.py`: `understand()` (LLM, JSON schema) → `pick_window()` → N39 plan + N38 lookup (passage [T]) → N30 with date window → `ANSWER_PROMPT` (main question; [T] first) + `check()` per yes/no part (quote match + judge); `OllamaChat` client, model `llama3.2:3b` (`$COMPANY_AI_LLM`) | N34 | N30, N39 | ✅ 2026-11-10 |
+| N36 | Home cards | function | `company_ai/playground/home.py`: `home()` (recent, mentions = exact participant match, today, 7-day activity by source; all through `sql_filter`, indexed docs only, up to the reference date) + `open_doc()` (side panel; `can_read` re-check) | N34 `/api/home`, `/api/doc` | N12, N27 | ✅ 2026-11-10 |
+| N37 | Query tables `t_*` | state + function | `company_ai/storage/tables.py` `build_tables()` (drop + rebuild in one transaction) via `scripts/ingest/build_tables.py`; `t_tickets`, `t_deals`, `t_sales`, `t_clients`, `t_people` (4.5) | manual / after ingestion | N12 + N13 + raw HR / Apex snapshot → `company.db` | ✅ 2026-11-10 |
+| N38 | Catalog + lookup runner | function | `company_ai/query/catalog.py`: `TABLES` (descriptions, columns, category columns), `catalog_text()` (with live common values), `build_sql()` (allow-listed table / columns / ops / aggregates, parameterized, LIKE escaped, `JOIN documents` + `sql_filter` except the directory, 50-row cap, year/month buckets), `run_lookup()` | N39 | N37 | ✅ 2026-11-10 |
+| N41 | Chat backends | module | `company_ai/query/llm.py`: `OllamaChat`, `ClaudeCodeChat` (`claude -p`), `OpenAIChat` (OpenAI-compatible), `make_chat(spec)`, `label()` (D43) | N39, answer step | Ollama / Claude Code CLI / OpenAI-compatible server | ✅ 2026-11-12 |
+| N39 | Planner | function | `company_ai/query/planner.py`: `plan_lookup()` (ticket key → direct lookup; no table cue → skip; else LLM fills `PLAN_SCHEMA` → `clean_spec()` + `apply_cues()` repairs), `identifiers()`, `format_lookup()` → passage [T] | N35 | N38 | ✅ 2026-11-10 |
 
 ### Flows (edges)
 
@@ -862,7 +855,7 @@ event ─► save raw ─► normalize(source, payload) ─► upsert into SQLit
   "payload":   { "path": "slack/…json", "record": { …raw source record… } } }
 ```
 
-**Normalizers.** `company_ai.normalize.normalize(ctx, division, source, payload)`: the bulk seed (`merge_datasets.py`) and the live feed (`pipeline.Ingestor`) call **the same code**. Every stored doc records `normalizer_version` (currently `3`: adds `source_ref`).
+**Normalizers.** `company_ai.ingest.normalize.normalize(ctx, division, source, payload)`: the bulk seed (`merge_datasets.py`) and the live feed (`pipeline.Ingestor`) call **the same code**. Every stored doc records `normalizer_version` (currently `3`: adds `source_ref`).
 
 **Upsert rules in `company.db`**
 
@@ -983,7 +976,7 @@ Hashes: `content_hash` covers only what the index is built from: dataset, source
 | D8 | 2026-11-04 | Storage: raw JSON landing + SQLite (truth) + LanceDB (index) | Embedded, free, supports upsert/delete/filter + hybrid search; fits the laptop | Postgres + pgvector; Qdrant + SQLite |
 | D9 | 2026-11-04 | Hold back ~5% latest dated docs per division as a simulated live feed | Demonstrates edits, deletes and ACL changes realistically | Synthetic events only |
 | D10 | 2026-11-04 | LanceDB over ChromaDB | List-valued ACL filters inside the vector search (deciding); lower RAM and versioning (secondary). Its FTS advantage no longer applies after D19 (E4) | ChromaDB, Qdrant |
-| D11 | 2026-11-04 | Normalizers extracted into `company_ai.normalize`, shared by seed and feed | One code path → seed and feed can't drift; verified by an exact parity check | Keep the batch script, write separate feed parsers |
+| D11 | 2026-11-04 | Normalizers extracted into `company_ai.ingest.normalize`, shared by seed and feed | One code path → seed and feed can't drift; verified by an exact parity check | Keep the batch script, write separate feed parsers |
 | D12 | 2026-11-04 | Transactional outbox + idempotent indexer instead of writing LanceDB inside ingestion | No distributed transaction between SQLite and LanceDB; crash-safe | Dual writes |
 | D13 | 2026-11-04 | `metadata` excluded from `content_hash` | ACL changes at the source also change raw metadata; avoid needless re-embedding | Hash every field |
 | D14 | 2026-11-04 | Deletes purge content and keep a tombstone | Deleted content must really be gone; tombstone keeps ordering safe | Hard delete row |
@@ -1001,7 +994,7 @@ Hashes: `content_hash` covers only what the index is built from: dataset, source
 | D26 | 2026-11-07 | Retrieval re-locates stale chunks by `chunk_hash` in the current body (K12) | Correct snippet during the edit → re-index window; no body history needed | Skip stale chunks (loses recall); keep old body versions |
 | D27 | 2026-11-07 | `VectorIndex.replace` = one `merge_insert` per ≤500 docs with `when_not_matched_by_source_delete` (E15) | One commit: no moment without vectors, no orphans | Delete then add (2 commits) |
 | D28 | 2026-11-07 | Inazuma ids from record keys (normalizer v4); migrated through the store (upsert new id + delete old id) | Positional ids shift on upstream insert/reorder; store path keeps outbox, tombstones and index consistent (E14) | Leave positional ids; fresh re-seed (would drop index state) |
-| D29 | 2026-11-08 | One id function: `doc_id_of(division, source, payload)` in `company_ai.normalize`, backed by `inazuma.doc_id` / `apex.doc_id` / `redwood.doc_id`; every normalizer and `scripts/make_feed.py` call it (no inline id f-strings left) | User: id generator and normalizer must be common code for seed and feed. Before: seed and feed already shared `normalize()`, but the id rules were inlined in 13 `make_doc` calls and `make_feed.py` re-implemented the Apex rule | Leave ids inline; a separate id module outside the normalizers |
+| D29 | 2026-11-08 | One id function: `doc_id_of(division, source, payload)` in `company_ai.ingest.normalize`, backed by `inazuma.doc_id` / `apex.doc_id` / `redwood.doc_id`; every normalizer and `scripts/ingest/make_feed.py` call it (no inline id f-strings left) | User: id generator and normalizer must be common code for seed and feed. Before: seed and feed already shared `normalize()`, but the id rules were inlined in 13 `make_doc` calls and `make_feed.py` re-implemented the Apex rule | Leave ids inline; a separate id module outside the normalizers |
 | D30 | 2026-11-10 | Vector search stays **exact** (brute force, no ANN index) in the active path; the ANN index (IVF-PQ) is deferred | User: ANN was proposed on performance grounds alone; the user wants to assess exact-search query time first, in the playground (N34). No ANN code exists yet, so nothing was removed | Build IVF-PQ now and compare recall (proposed after E18) |
 | D31 | 2026-11-10 | Answer step with the local `llama3.2:3b` (Ollama), built so that guarantees sit in code, not the prompt: question split into search terms / main question / yes-no parts / time-window keyword (dates computed in code); the main answer never sees the yes/no parts; each verdict must quote a sentence that is found in the cited passage and pass a narrow second judgement, else "Not stated in the documents"; no rewrite pass | User asked for 1-line + "was it sev1" answers and chose llama. Prompt-only ("never guess") failed: the model said Sev1 = yes with no evidence. A rewrite pass (tried) wiped correct answers; a word-overlap rule (tried) rejected real evidence | Prompt-only grounding; a bigger model (4 GB GPU shared with the embedder); answer rewrite pass |
 | D32 | 2026-11-10 | Playground restyled after Glean's layout (user's screenshots): icon rail, greeting, large composer with model label, Suggested/Recent/Mentions tabs, Today + activity cards, chat thread with collapsible steps, citation chips, document side panel. Own name ("Company AI"), no Glean logo, wording or assets. "Trending" became "This week · activity by source" | User asked for a Glean-like UI. We have no usage data, so a real trending list would be invented | Copying Glean branding; a separate frontend build (React) — the stdlib server + one HTML file keeps it local and dependency-free |
@@ -1014,11 +1007,12 @@ Hashes: `content_hash` covers only what the index is built from: dataset, source
 | D41 | **Filter values constrained by the JSON schema** (2026-11-11). The filter call's schema is built per table from live values: each category column may only take its stored values ("in" = a comma list of them, at most 6), other columns take free text; at most 6 filters; replies capped at 1,024 tokens (an unbounded pattern let the model loop for 5+ min). Prompt text unchanged (D40). Removes invented values entirely; does not fix route-level errors |
 | D42 | **Plan review before running** (2026-11-11). Planner model qwen2.5:7b (`COMPANY_AI_PLANNER`, `--planner-model`), answers stay on llama3.2:3b. Playground: the question first returns the plan in plain words ("List tickets where severity is sev1, newest first, up to 1"), the user's conditions and how they were mapped, code notes; nothing is fetched until "Run this plan". "Edit plan" opens the plan as JSON; an edited plan is checked by code exactly like the model's (validate_plan via plan_to_raw) and marked "edited". Toggle "review plan" off for one-shot answers |
 
-| D43 | **Planner model is a setting, behind one chat interface** (2026-11-12, user). `company_ai/llm.py`: `chat(system, user, schema)` with three backends picked by `make_chat(spec)` / `COMPANY_AI_PLANNER` / `--planner-model`: an Ollama model (`qwen2.5:7b`, `ollama:llama3.2:3b`); `claude:<sonnet\|opus>` = headless Claude Code (`claude -p`, no tools, no session, no settings/MCP, empty cwd) on the developer's own subscription, for development only (a shipped product needs an API key; the planning prompt goes to Anthropic); `openai:<model>@<url>` = any OpenAI-compatible server (vLLM/SGLang/llama.cpp), the path for a client's own box (e.g. DeepSeek V4-Flash on a DGX Spark). Prompt stays frozen (D40); code validation is the same for every backend. Client hardware note: V4-Pro (1.6T) does not fit a DGX Spark; V4-Flash (284B/13B active) fits one only heavily quantized, so its planning must be measured, not assumed |
+| D43 | **Planner model is a setting, behind one chat interface** (2026-11-12, user). `company_ai/query/llm.py`: `chat(system, user, schema)` with three backends picked by `make_chat(spec)` / `COMPANY_AI_PLANNER` / `--planner-model`: an Ollama model (`qwen2.5:7b`, `ollama:llama3.2:3b`); `claude:<sonnet\|opus>` = headless Claude Code (`claude -p`, no tools, no session, no settings/MCP, empty cwd) on the developer's own subscription, for development only (a shipped product needs an API key; the planning prompt goes to Anthropic); `openai:<model>@<url>` = any OpenAI-compatible server (vLLM/SGLang/llama.cpp), the path for a client's own box (e.g. DeepSeek V4-Flash on a DGX Spark). Prompt stays frozen (D40); code validation is the same for every backend. Client hardware note: V4-Pro (1.6T) does not fit a DGX Spark; V4-Flash (284B/13B active) fits one only heavily quantized, so its planning must be measured, not assumed |
 | D44 | **OR groups in table filters** (2026-11-12, K25). A filter may carry `or_group` 1-3: filters sharing a number are alternatives (OR), all else ANDed. `build_sql` builds `(a) OR (b)`; `clean_spec` checks each grouped filter alone (unknown category values dropped, never merged into "in"; a group left with one filter becomes a plain filter); `describe` and the playground show "(issue_type is Bug or labels contains bug)". Filter prompt gained rule 7 + a t_people example ("engineers" = department OR title): a missing capability, not tuning for a question (D40) |
 | D45 | **Claude is the default planner** (2026-11-12, user). `PLANNER_MODEL` = `claude:sonnet` (headless Claude Code on the user's subscription, D43); answers stay on llama3.2:3b. Local planners remain selectable (`--planner-model qwen2.5:7b`) |
 | D46 | **max/min feeding a later step -> the top record** (2026-11-12, user, E32). In `validate_plan`, when a documents step has use_results_of = n and step n is an ungrouped max/min with a metric, step n becomes list, sorted by that metric (desc for max, asc for min), limit 1, with a note. A max/min nobody reads stays a number. Code repair, prompt unchanged (D40) |
 | D47 | **"Recently" = the newest records, no age limit** (2026-11-12, user). The dataset is a fixed snapshot whose newest records can be months before the reference date, so "recent / latest" means the most recent ones by date, not "within N days". The planner's current behaviour (sort newest, no date filter for tables) stays; the yes/no check answering "yes, recent" for the newest incident (2026-08-28) is accepted. "Was it sev2?" -> "not stated" (not "no") is also kept as is |
+| D48 | **Code grouped by stage** (2026-11-12, user: one flat folder was hard to review). `company_ai/` -> core / ingest / storage / index / retrieval / query / playground subpackages; `scripts/` -> ingest / index / eval / playground / explore; all imports absolute (`company_ai.query.planner`); moves done with `git mv` so history follows each file; `scripts/eval_planner.py` deleted (it called the removed `plan_lookup`; `scripts/eval/eval_plans.py` replaces it); README.md added with the annotated tree |
 ---
 
 ## 9. Open items / next steps
@@ -1049,7 +1043,7 @@ Hashes: `content_hash` covers only what the index is built from: dataset, source
 - [ ] Step 3: per-query fusion weights (identifiers → keyword weight) + reranker; measure vs hit@1 0.632 / hit@10 0.851; llama-decided weights vs rule-based
 - [ ] Step 4: fresh held-out test questions per question kind (tables, docs, mixed, yes/no, dates)
 - [ ] Open with user: HR access rule (D34), per-firm "today" date, GPU clock cap (K20)
-- [ ] Rebuild `t_*` automatically after ingestion runs (now manual: `scripts/build_tables.py`)
+- [ ] Rebuild `t_*` automatically after ingestion runs (now manual: `scripts/ingest/build_tables.py`)
 
 ---
 
@@ -1071,7 +1065,7 @@ Hashes: `content_hash` covers only what the index is built from: dataset, source
 - **2026-11-08**: D29: one doc-id function (`doc_id_of`) shared by seed (merge), feed pipeline and feed generator; parity-checked against all stored ids; 43 tests pass. E17 extended with the seed-vs-feed write-path audit.
 - **2026-11-08**: Indexer restarted 03:03 (GPU 62 °C idle): 40,008 backfill docs left. Added a thermal guard (scratchpad `thermal_guard.sh`, log `data/thermal_guard.log`): SIGSTOP the indexer at >= 87 °C, SIGCONT at <= 75 °C, so overheating pauses the run instead of shutting the laptop down (K13/K15).
 - **2026-11-08**: Subset indexing finished (47.9 min, guard paused ~40x at 87 °C, peak 88 °C, no shutdown): 365,623 vectors == 365,623 chunk-map rows. First recall check (E18): hit@10 0.851, MRR 0.709 on 570 Redwood questions; semantic questions weak (hit@10 0.552). Query embedding 6 ms when idle (confirms K14).
-- **2026-11-10**: D30: exact vector search kept, ANN deferred (it had only been proposed, never coded). Added the query playground N34 (`scripts/playground.py`: web UI on 127.0.0.1:8790 or `--console`) with query-type hints from the E18 results and per-stage timings (`Retriever.search(timings=)`, results unchanged; 43 tests pass). Port 8765 was taken by another local app. Hint examples checked: typical queries take 0.5–1.2 s as CEO with Ollama idle (embed 6–60 ms, vector 380–550 ms, keyword 60–790 ms, fusion ≤ 10 ms).
+- **2026-11-10**: D30: exact vector search kept, ANN deferred (it had only been proposed, never coded). Added the query playground N34 (`scripts/playground/playground.py`: web UI on 127.0.0.1:8790 or `--console`) with query-type hints from the E18 results and per-stage timings (`Retriever.search(timings=)`, results unchanged; 43 tests pass). Port 8765 was taken by another local app. Hint examples checked: typical queries take 0.5–1.2 s as CEO with Ollama idle (embed 6–60 ms, vector 380–550 ms, keyword 60–790 ms, fusion ≤ 10 ms).
 - **2026-11-10**: K16: the playground is retrieval only, so instruction-style questions return passages; instruction words also degrade the search, and "recently" is not understood (no date filter; Redwood dates 2001–2035).
 - **2026-11-10**: D31: answer step (N35, `llama3.2:3b`) in the playground: question understanding, date window in both search legs (`Retriever.search(window=)`), grounded answer with [n] citations, verified yes/no checks. User's query now: 1-line PolarisPay summary + "Sev1: not stated in the documents" (before: invented "Sev1: Yes"). Answers take ~3–5 s (understand ~0.8 s, search ~0.8 s, answer ~0.9–2.5 s, checks ~0.7 s each). K17 logged (small-model guessing; mitigations). 45 tests pass.
 - **2026-11-10**: E19: comparison with Glean (same category and core pattern; gaps: connectors/permission sync, knowledge-graph ranking, model size, product surface).
@@ -1093,8 +1087,10 @@ Hashes: `content_hash` covers only what the index is built from: dataset, source
 - **2026-11-11**: D40: planner prompt frozen (user); models are compared against it; next candidate qwen2.5:14b.
 - **2026-11-11**: 14B ruled out by the user (too heavy for this laptop; 4B already strains the 4 GB GPU). Practical ceiling = 7B. Proposed: qwen2.5:7b two-call planner + schema-constrained filter values + plan confirmation before running.
 - **2026-11-11**: D41 constrained filter schema + reply cap; D42 planner = qwen2.5:7b with plan review in the playground (plan -> review/edit -> run); E30: 7B two-call 3/6 right + 1 near, run-to-run variance seen; playground restarted (plans qwen2.5:7b, answers llama3.2:3b). 56 tests pass.
-- **2026-11-12**: D43 swappable planner backends (`company_ai/llm.py`: ollama / `claude -p` on the subscription / OpenAI-compatible for a client box); E31 Claude Sonnet plans 6/6 on the frozen prompt at 9-11 s; K25 (no OR across filter columns) found. 57 tests pass.
-- **2026-11-12**: D44 OR groups in filters (K25 fixed: P0 bugs 1 -> 118); D45 Claude Sonnet default planner, playground restarted and checked (plan, run plan, one-shot). E32 held-out set with Claude: 35/40 and 36/40 strict, 2 real errors (max instead of list in chains). `scripts/eval_plans.py` replaces the stale `eval_planner.py` for plan scoring. 58 tests pass.
+- **2026-11-12**: D43 swappable planner backends (`company_ai/query/llm.py`: ollama / `claude -p` on the subscription / OpenAI-compatible for a client box); E31 Claude Sonnet plans 6/6 on the frozen prompt at 9-11 s; K25 (no OR across filter columns) found. 57 tests pass.
+- **2026-11-12**: D44 OR groups in filters (K25 fixed: P0 bugs 1 -> 118); D45 Claude Sonnet default planner, playground restarted and checked (plan, run plan, one-shot). E32 held-out set with Claude: 35/40 and 36/40 strict, 2 real errors (max instead of list in chains). `scripts/eval/eval_plans.py` replaces the stale `eval_planner.py` for plan scoring. 58 tests pass.
 - **2026-11-12**: D46 max/min used by a later step -> top record; both E32 chain errors fixed. 59 tests pass. Planner comparison written up for readers (case study).
 - **2026-11-12**: K26 fixed: records read by a later step carry their table fields as a code-written first line, so yes/no checks can quote them (sev1 question now verified yes). 60 tests pass.
 - **2026-11-12**: D47 "recently" = newest records, no age limit (user); no tightening of the yes/no check.
+- **2026-11-12**: code put under git: private repo `sachin80d/company-ai` (main); `data/` (26 GB), `.venv`, caches and logs are gitignored.
+- **2026-11-12**: D48 code restructured by stage (subpackages + script folders), README.md added; 60 tests pass; playground now `scripts/playground/playground.py`.

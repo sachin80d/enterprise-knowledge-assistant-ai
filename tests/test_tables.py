@@ -5,12 +5,12 @@ import types
 
 import pytest
 
-from company_ai.access import User
-from company_ai.catalog import LookupError_, build_sql, run_lookup
-from company_ai.collections import COLLECTIONS, sources_for
-from company_ai.planner import _date_range, clean_spec, identifiers, records_line, validate_plan
-from company_ai.retrieve import lance_sources, sql_sources
-from company_ai.tables import (_first_sentence, build_tables, fields, impact_of, inazuma_title, money, prio_of,
+from company_ai.core.access import User
+from company_ai.query.catalog import LookupError_, build_sql, run_lookup
+from company_ai.query.collections import COLLECTIONS, sources_for
+from company_ai.query.planner import _date_range, clean_spec, identifiers, records_line, validate_plan
+from company_ai.retrieval.retrieve import lance_sources, sql_sources
+from company_ai.storage.tables import (_first_sentence, build_tables, fields, impact_of, inazuma_title, money, prio_of,
                                sev_of, state_of)
 
 CEO = User("ceo@inazuma.com", "group", "", "emp_0000")
@@ -195,7 +195,7 @@ def test_in_values_limits_and_totals(tmp_path):
 
 def test_filter_schema_allows_only_stored_values(tmp_path):
     import re as _re
-    from company_ai.planner import filter_schema
+    from company_ai.query.planner import filter_schema
     st = _store(); build_tables(st, raw_dir=str(tmp_path))
     items = filter_schema(st, "t_tickets")["properties"]["filters"]["items"]["anyOf"]
     pri = next(i for i in items if i["properties"]["column"].get("const") == "priority")["properties"]["value"]["pattern"]
@@ -206,7 +206,7 @@ def test_filter_schema_allows_only_stored_values(tmp_path):
 
 
 def test_reviewed_plan_round_trip(tmp_path):
-    from company_ai.planner import plan_to_raw
+    from company_ai.query.planner import plan_to_raw
     st = _store(); build_tables(st, raw_dir=str(tmp_path))
     raw = {"goal": "g", "main_question": "m", "yes_no": [], "steps": [
         dict(DOC_DEFAULTS, action="table", why="w", table="t_tickets", group_by=None, aggregate="list", metric=None,
@@ -222,7 +222,7 @@ def test_reviewed_plan_round_trip(tmp_path):
 
 
 def test_make_chat_specs():
-    from company_ai.llm import ClaudeCodeChat, OllamaChat, OpenAIChat, label, make_chat
+    from company_ai.query.llm import ClaudeCodeChat, OllamaChat, OpenAIChat, label, make_chat
     assert isinstance(make_chat("qwen2.5:7b"), OllamaChat) and make_chat("qwen2.5:7b").model == "qwen2.5:7b"
     assert make_chat("ollama:llama3.2:3b").model == "llama3.2:3b"
     c = make_chat("claude:sonnet"); assert isinstance(c, ClaudeCodeChat) and label(c) == "claude:sonnet"
@@ -231,7 +231,7 @@ def test_make_chat_specs():
 
 
 def test_or_group_alternatives(tmp_path):
-    from company_ai.planner import describe
+    from company_ai.query.planner import describe
     st = _store(); build_tables(st, raw_dir=str(tmp_path))
     sql, params, _ = build_sql({"table": "t_tickets", "aggregate": "count", "filters": [
         {"column": "priority", "op": "=", "value": "urgent"},
@@ -269,7 +269,7 @@ def test_max_used_by_later_step_becomes_top_record(tmp_path):
 
 
 def test_record_fields_line_for_yes_no_checks():
-    from company_ai.answer import record_fields, quote_in
+    from company_ai.query.answer import record_fields, quote_in
     row = {"doc_id": "d1", "key": "INT-9821", "title": "Latency spike", "severity": "sev1", "priority": "urgent",
            "due_date": None, "labels": '["latency", "5xx"]'}
     line = record_fields(row, "T1")

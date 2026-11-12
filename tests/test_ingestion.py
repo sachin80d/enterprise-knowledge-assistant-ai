@@ -5,10 +5,10 @@ import types
 
 import pytest
 
-from company_ai.documents import make_doc
-from company_ai.normalize.common import norm_date, safe_join
-from company_ai.pipeline import Ingestor
-from company_ai.store import DocStore
+from company_ai.core.documents import make_doc
+from company_ai.ingest.normalize.common import norm_date, safe_join
+from company_ai.ingest.pipeline import Ingestor
+from company_ai.storage.store import DocStore
 
 CTX = types.SimpleNamespace(apex=None)  # the Apex normalizer needs no lookup tables
 
@@ -294,8 +294,8 @@ def test_chunk_tables_exist_and_fts_finds_exact_ids(env):
 
 def test_doc_id_of_is_the_rule_normalize_uses():
     """Seed, feed and tools must get ids from one function: doc_id_of() == normalize()['doc_id']."""
-    from company_ai.normalize import doc_id_of
-    from company_ai.normalize import apex, inazuma, redwood
+    from company_ai.ingest.normalize import doc_id_of
+    from company_ai.ingest.normalize import apex, inazuma, redwood
     ctx_inz = inazuma.InazumaContext("/nonexistent", [{"emp_id": "e1", "email": "a@inazuma.com"}])
     cases = [
         (inazuma, ctx_inz, "inazuma", "email", {"index": 0, "record": {
