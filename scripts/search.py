@@ -1,0 +1,29 @@
+"""Hybrid search as a given user (smoke test for the index and the access rules).
+
+Usage: python -I scripts/search.py data "how do we rotate GPU node certs" --as aisha.patel@redwoodinference.com [-k 5]
+"""
+import argparse
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from company_ai.chunking import CHUNKER_VERSION  # noqa: E402
+from company_ai.embedding import OllamaEmbedder  # noqa: E402
+from company_ai.retrieve import Retriever  # noqa: E402
+from company_ai.store import DocStore  # noqa: E402
+from company_ai.vector_index import VectorIndex  # noqa: E402
+
+ap = argparse.ArgumentParser()
+ap.add_argument("data")
+ap.add_argument("query")
+ap.add_argument("--as", dest="user", required=True)
+ap.add_argument("-k", type=int, default=5)
+args = ap.parse_args()
+DATA = os.path.abspath(args.data)
+store = DocStore(f"{DATA}/company.db")
+emb = OllamaEmbedder()
+rt = Retriever(store, VectorIndex(f"{DATA}/index", emb.name, emb.dims, CHUNKER_VERSION), emb)
+for i, h in enumerate(rt.search(args.query, args.user, k=args.k), 1):
+    print(f"{i}. [{h['score']}] {h['division']}/{h['source_type']} {h['date'] or ''}  {h['title']}   via {'+'.join(h['via'])}")
+    print(f"   {h['doc_id']}  ←  {h['source_ref']}")
+    print("   " + h["text"][:240].replace("\n", " ") + ("…" if len(h["text"]) > 240 else ""))

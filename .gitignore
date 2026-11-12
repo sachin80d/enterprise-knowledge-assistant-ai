@@ -1,0 +1,7 @@
+# data: company.db, LanceDB index, raw snapshots (26 GB) stay local
+data/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.log
