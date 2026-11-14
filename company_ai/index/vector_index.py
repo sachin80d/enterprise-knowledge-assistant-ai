@@ -4,10 +4,17 @@ One table per (embedding model, chunker version), e.g. chunks__nomic-embed-text-
 creates a NEW table alongside the old one; the app switches only after evals pass.
 
 All writes are replace-by-doc (delete the doc's rows, insert the new ones), so retries are idempotent.
+
+Approximate (ANN) index (D50, E34): optional IVF-PQ on the vector column, built by scripts/index/build_ann.py.
+Without it every search is an exact scan. With it, a search probes the `nprobes` nearest clusters and re-scores
+`refine_factor` x k candidates with the full vectors. Rows written after the build are scanned exactly until
+optimize() adds them to the index (K28); a full rebuild retrains the clusters after large growth.
 """
+import math
 import re
 
 import lancedb
+from lancedb.index import IvfPq
 import numpy as np
 import pyarrow as pa
 
@@ -23,8 +30,16 @@ def in_list(col, values):
 
 
 class VectorIndex:
-    def __init__(self, path, model_name, dims, chunker_version):
+    def __init__(self, path, model_name, dims, chunker_version, nprobes=None, refine_factor=50, search_effort=1.0,
+                 exact=False):
+        """ANN settings apply only when an index exists; exact=True ignores the index.
+
+        Defaults from E34: search_effort 1.0 (scan every cluster's PQ codes) + refine_factor 50 (re-score 50 x k
+        candidates with full vectors). Fewer probes lost most of the true neighbours for narrow-ACL users, whose
+        visible chunks sit in clusters far from the question.
+        """
         self.db = lancedb.connect(path)
+        self.nprobes, self.refine_factor, self.search_effort, self.exact = nprobes, refine_factor, search_effort, exact
         self.dims = dims
         self.name = f"chunks__{re.sub(r'[^A-Za-z0-9.-]+', '-', model_name)}__c{chunker_version}"
         self.schema = pa.schema(
@@ -83,10 +98,31 @@ class VectorIndex:
 
     def search(self, vector, k=20, where=None):
         q = self.table.search(np.asarray(vector, dtype=np.float32)).metric("cosine")
+        if self.exact:
+            q = q.bypass_vector_index()
+        else:
+            if self.nprobes:  # probe at least this many clusters ...
+                q = q.minimum_nprobes(self.nprobes)
+            q = q.maximum_nprobes(0)  # ... and more while a narrow ACL filter leaves fewer than k results (E34)
+            if self.search_effort is not None:
+                q = q.search_effort(self.search_effort)
+            if self.refine_factor:
+                q = q.refine_factor(self.refine_factor)
         if where:
             q = q.where(where, prefilter=True)  # filter INSIDE the search, so k results are all readable
         return q.select(["chunk_id", "doc_id", "doc_version", "chunk_no", "division", "source_type", "date", "_distance",
                          "visibility", "departments", "participants"]).limit(k).to_list()
+
+    def ann_index(self):
+        """The vector column's ANN index config, or None (exact search)."""
+        return next((i for i in self.table.list_indices() if "vector" in i.columns), None)
+
+    def build_ann_index(self, num_partitions=None, num_sub_vectors=None, sample_rate=256):
+        """(Re)build IVF-PQ: k-means into ~sqrt(N) clusters, PQ codes of dims/8 bytes per vector (96 at 768-d)."""
+        n = self.count()
+        cfg = IvfPq(distance_type="cosine", num_partitions=num_partitions or max(1, round(math.sqrt(n))),
+                    num_sub_vectors=num_sub_vectors or self.dims // 8, sample_rate=sample_rate)
+        self.table.create_index("vector", config=cfg, replace=True)  # new API: first arg is the column
 
     def optimize(self):
         """Compact the small fragments that many small writes create, and drop old versions."""

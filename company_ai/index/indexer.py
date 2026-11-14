@@ -126,6 +126,30 @@ class Indexer:
         return len(work)
 
 
+class OptimizeSchedule:
+    """Watch mode (K28): run VectorIndex.optimize() at most every `every_s` seconds, and only after writes.
+
+    optimize() merges the small files each outbox batch writes, drops old versions, and adds new rows to an
+    existing vector index (no retraining). Rows written since the last optimize are already searchable;
+    until then they are scanned exactly, so search stays correct and only gets slower as they pile up.
+    """
+
+    def __init__(self, vindex, every_s=600.0, clock=time.monotonic):
+        self.vindex, self.every_s, self.clock = vindex, every_s, clock
+        self.last, self.pending = clock(), 0
+
+    def written(self, n_docs):
+        self.pending += n_docs
+
+    def tick(self):
+        """Optimize if docs were written and the interval has passed. Returns True if it ran."""
+        if not self.pending or self.clock() - self.last < self.every_s:
+            return False
+        self.vindex.optimize()
+        self.last, self.pending = self.clock(), 0
+        return True
+
+
 class Progress:
     def __init__(self, indexer, every=10.0):
         self.ix, self.every, self.t0, self.last = indexer, every, time.time(), 0

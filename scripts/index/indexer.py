@@ -10,6 +10,7 @@ Usage (from the project root):
   python -I scripts/index/indexer.py data --max-docs 200             # small smoke run
   python -I scripts/index/indexer.py data --scope all
   python -I scripts/index/indexer.py data --watch 5                  # keep running: poll the outbox every 5 s
+                                                                     # (optimizes every --optimize-every s after writes)
   COMPANY_AI_OLLAMA=http://127.0.0.1:11435 python -I scripts/index/indexer.py data   # use another Ollama
 """
 import argparse
@@ -22,7 +23,7 @@ import pyarrow.parquet as pq
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from company_ai.index.chunking import CHUNKER_VERSION, spans  # noqa: E402
 from company_ai.index.embedding import OllamaEmbedder  # noqa: E402
-from company_ai.index.indexer import Indexer, Progress  # noqa: E402
+from company_ai.index.indexer import Indexer, OptimizeSchedule, Progress  # noqa: E402
 from company_ai.storage.store import DocStore, now  # noqa: E402
 from company_ai.index.vector_index import VectorIndex  # noqa: E402
 
@@ -33,6 +34,8 @@ ap.add_argument("--redwood-sample", type=int, default=50_000)
 ap.add_argument("--max-docs", type=int, default=None)
 ap.add_argument("--batch", type=int, default=64)
 ap.add_argument("--watch", type=float, default=0, help="keep polling the outbox every N seconds")
+ap.add_argument("--optimize-every", type=float, default=600,
+                help="watch mode: optimize the vector store at most this often (s), only after writes (K28)")
 ap.add_argument("--estimate", action="store_true")
 ap.add_argument("--no-outbox", action="store_true")
 ap.add_argument("--no-backfill", action="store_true")
@@ -88,18 +91,25 @@ if args.estimate:
 vx = VectorIndex(f"{DATA}/index", emb.name, emb.dims, CHUNKER_VERSION)
 ix = Indexer(store, vx, emb)
 prog = Progress(ix)
+opt = OptimizeSchedule(vx, args.optimize_every)
 print(f"index table: {vx.name}  rows: {vx.count():,}  embedder: {emb.name} @ {emb.url}")
 t0 = time.time()
-while True:
-    left = args.max_docs
-    if not args.no_outbox:
-        done = ix.drain_outbox(batch_docs=args.batch, max_docs=left, progress=prog)
-        left = None if left is None else max(left - done, 0)
-    if not args.no_backfill and not args.watch and (left is None or left > 0):
-        ix.backfill(where, batch_docs=args.batch, max_docs=left, progress=prog)
-    if not args.watch:
-        break
-    time.sleep(args.watch)
+try:
+    while True:
+        left = args.max_docs
+        if not args.no_outbox:
+            done = ix.drain_outbox(batch_docs=args.batch, max_docs=left, progress=prog)
+            opt.written(done)
+            left = None if left is None else max(left - done, 0)
+        if not args.no_backfill and not args.watch and (left is None or left > 0):
+            ix.backfill(where, batch_docs=args.batch, max_docs=left, progress=prog)
+        if not args.watch:
+            break
+        if opt.tick():
+            print(f"optimized the vector store  rows: {vx.count():,}", flush=True)
+        time.sleep(args.watch)
+except KeyboardInterrupt:  # stopping a --watch run: still fold in what it wrote
+    print("stopping")
 vx.optimize()
 print(f"done in {(time.time() - t0) / 60:.1f} min  stats: {dict(ix.stats)}")
 print(f"index rows: {vx.count():,}   store: {store.counts()}   still to reconcile: {len(store.reconcile(where))}")

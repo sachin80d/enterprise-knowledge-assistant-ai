@@ -1,4 +1,5 @@
-"""Hybrid retrieval: vector (LanceDB) + keyword (SQLite FTS5) -> reciprocal-rank fusion -> ACL re-check -> text.
+"""Hybrid retrieval: vector (LanceDB) + keyword (SQLite FTS5) -> reciprocal-rank fusion -> ACL re-check -> text
+-> optional cross-encoder rerank of the top hits (D49, rerank.py).
 
     Retriever(store, vindex, embedder).search("how do I rotate GPU node certs?", "aisha.patel@...", k=8)
 
@@ -14,7 +15,7 @@ chunk exists the content the hit matched is gone, so the hit is dropped.
 import re
 import time
 
-from company_ai.index.chunking import chunk_document
+from company_ai.index.chunking import chunk_document, header
 from company_ai.core.access import can_read, lance_filter, sql_filter, user_from_email
 from company_ai.index.vector_index import in_list, quote
 
@@ -60,8 +61,10 @@ def sql_sources(sources):
 
 
 class Retriever:
-    def __init__(self, store, vindex, embedder):
+    def __init__(self, store, vindex, embedder, reranker=None, rerank_depth=10):
+        """reranker: None = hybrid order only; else re-scores the top rerank_depth fused hits (D49)."""
         self.store, self.vindex, self.embedder = store, vindex, embedder
+        self.reranker, self.rerank_depth = reranker, rerank_depth
 
     def vector_hits(self, query, user, k, timings=None, window=None, sources=None):
         t0 = time.perf_counter()
@@ -119,11 +122,26 @@ class Retriever:
         t1 = time.perf_counter()
         if timings is not None:
             timings["keyword_ms"] = (t1 - t0) * 1000
-        try:
-            return self._fuse(query, user, {"vector": vec, "keyword": kw}, k)
-        finally:
+        n = max(k, self.rerank_depth) if self.reranker else k
+        hits = self._fuse(query, user, {"vector": vec, "keyword": kw}, n)
+        t2 = time.perf_counter()
+        if timings is not None:
+            timings["fuse_acl_text_ms"] = (t2 - t1) * 1000
+        if self.reranker and hits:
+            hits = self.rerank(query, hits)
             if timings is not None:
-                timings["fuse_acl_text_ms"] = (time.perf_counter() - t1) * 1000
+                timings["rerank_ms"] = (time.perf_counter() - t2) * 1000
+        return hits[:k]
+
+    def rerank(self, query, hits):
+        """Re-score the top rerank_depth hits with the cross-encoder; the rest keep their hybrid order (as in E22).
+        The passage is the chunk as it was embedded: context header + chunk text."""
+        top, rest = hits[:self.rerank_depth], hits[self.rerank_depth:]
+        scores = self.reranker.score(query, [f"{header(h)}\n\n{h['text']}" if header(h) else h["text"] for h in top])
+        for h, s in zip(top, scores):
+            h["rerank_score"] = round(s, 4)
+        order = sorted(range(len(top)), key=lambda i: -scores[i])  # stable: ties keep hybrid order
+        return [top[i] for i in order] + rest
 
     def _fuse(self, query, user, legs, k):
         scores, via = {}, {}
@@ -156,7 +174,7 @@ class Retriever:
                     continue  # that chunk's content no longer exists
                 m = dict(m, char_start=span[0], char_end=span[1])
             out.append({"chunk_id": cid, "doc_id": m["doc_id"], "title": d["title"], "source_type": d["source_type"],
-                        "division": d["division"], "date": d["date"], "source_ref": d["source_ref"],
+                        "category": d["category"], "division": d["division"], "date": d["date"], "source_ref": d["source_ref"],
                         "score": round(scores[cid], 5), "via": via[cid],
                         "text": bodies[m["doc_id"]][m["char_start"]:m["char_end"]]})
             if len(out) >= k:

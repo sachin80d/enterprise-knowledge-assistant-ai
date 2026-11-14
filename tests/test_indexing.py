@@ -8,6 +8,7 @@ from company_ai.index.chunking import MAX_CHARS, chunk_document, spans
 from company_ai.index.embedding import FakeEmbedder
 from company_ai.index.indexer import Indexer
 from company_ai.ingest.pipeline import Ingestor
+from company_ai.retrieval.rerank import FakeReranker
 from company_ai.retrieval.retrieve import Retriever, fts_query
 from company_ai.storage.store import DocStore
 from company_ai.index.vector_index import VectorIndex
@@ -179,6 +180,41 @@ def test_retrieved_text_comes_from_body_offsets(env):
     assert "word4_10" in hit["text"] and "keyword" in hit["via"] and hit["source_ref"].endswith("doc_id=X1")
 
 
+# ------------------------------------------------------------------ rerank (D49)
+class Recording(FakeReranker):
+    def __init__(self):
+        self.seen = []
+
+    def score(self, query, passages):
+        self.seen.append(list(passages))
+        return super().score(query, passages)
+
+
+def rerank_env(env):
+    for i, body in enumerate(["kubernetes notes", "kubernetes kubernetes misc", "kubernetes rollout checklist steps"]):
+        env.ing.handle(ev(f"e{i}", "2026-01-01T00:00:00Z", doc_id=f"K{i}", body=body))
+    env.ix.drain_outbox()
+
+
+def test_rerank_reorders_top_hits_and_scores_the_embedded_passage(env):
+    rerank_env(env)
+    rr = Recording()
+    rt = Retriever(env.store, env.vx, env.emb, reranker=rr, rerank_depth=10)
+    hits = rt.search("kubernetes rollout checklist", "jax@apexathletics.com", k=1, timings=(t := {}))
+    assert hits[0]["doc_id"] == "apex-K2" and hits[0]["rerank_score"] == 3.0 and "rerank_ms" in t
+    assert len(rr.seen[0]) == 3                                      # k=1 still re-scores the whole depth
+    assert all(p.startswith("Page apex-K") or p.startswith("Page K") for p in rr.seen[0])  # header + chunk text
+
+
+def test_rerank_depth_limits_what_is_reordered(env):
+    rerank_env(env)
+    plain = env.rt.search("kubernetes rollout checklist", "jax@apexathletics.com", k=3)
+    rt = Retriever(env.store, env.vx, env.emb, reranker=FakeReranker(), rerank_depth=1)
+    got = rt.search("kubernetes rollout checklist", "jax@apexathletics.com", k=3)
+    assert [h["doc_id"] for h in got] == [h["doc_id"] for h in plain]  # depth 1: nothing to reorder
+    assert "rerank_score" in got[0] and "rerank_score" not in got[1]
+
+
 # ------------------------------------------------------------------ K12 / E15
 def test_snippet_correct_between_edit_and_reindex(env):
     env.ing.handle(ev("e1", "2026-01-01T00:00:00Z", body=LONG))
@@ -245,3 +281,49 @@ def test_generic_words_are_not_evidence_and_no_needs_negation():
     assert NEGATION.search("No infra-manager approval was recorded.")
     assert NEGATION.search("It wasn't escalated.")
     assert not NEGATION.search("FiskPay is seeing intermittent 504s in production.")
+
+
+def test_watch_mode_optimizes_only_after_writes_and_at_most_every_interval():
+    from company_ai.index.indexer import OptimizeSchedule
+
+    class VI:
+        calls = 0
+
+        def optimize(self):
+            VI.calls += 1
+
+    t = [0.0]
+    opt = OptimizeSchedule(VI(), every_s=600, clock=lambda: t[0])
+    t[0] = 700
+    assert not opt.tick() and VI.calls == 0          # nothing written: no optimize
+    opt.written(3)
+    assert opt.tick() and VI.calls == 1              # writes + interval passed
+    opt.written(2)
+    t[0] = 900
+    assert not opt.tick() and VI.calls == 1          # writes, but only 200 s since the last one
+    t[0] = 1300
+    assert opt.tick() and VI.calls == 2
+    opt.written(0)
+    t[0] = 5000
+    assert not opt.tick() and VI.calls == 2          # an empty poll is not a write
+
+
+def test_ann_index_build_and_search(tmp_path):
+    import numpy as np
+    from company_ai.index.vector_index import VectorIndex
+
+    rng = np.random.default_rng(0)
+    vx = VectorIndex(str(tmp_path), "m", 32, 1, nprobes=4, refine_factor=5)
+    vecs = rng.standard_normal((2000, 32)).astype("float32")
+    vx.table.add([dict(chunk_id=f"c{i}", doc_id=f"d{i}", doc_version=1, chunk_no=0, chunk_hash=str(i),
+                       division="apex", source_type="doc", category="x", date="2026-01-01",
+                       visibility="group" if i % 2 else "division", departments=[], participants=[],
+                       vector=v.tolist()) for i, v in enumerate(vecs)])
+    assert vx.ann_index() is None
+    vx.build_ann_index(num_partitions=8, num_sub_vectors=4)
+    assert vx.ann_index().index_type == "IvfPq"
+    hits = vx.search(vecs[7], k=5)
+    assert hits[0]["chunk_id"] == "c7"                      # refine re-scores with full vectors
+    assert len(vx.search(vecs[8], k=5, where="visibility = 'group'")) == 5   # prefilter still fills k
+    vx.exact = True
+    assert vx.search(vecs[7], k=1)[0]["chunk_id"] == "c7"

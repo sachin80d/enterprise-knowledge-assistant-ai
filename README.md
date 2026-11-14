@@ -29,7 +29,8 @@ company_ai/
 │   ├── vector_index.py  LanceDB table of vectors with copied ACL/filter columns
 │   └── indexer.py       drains the outbox, reconciles, re-embeds only changed chunks
 ├── retrieval/
-│   └── retrieve.py      vector + FTS5 keyword search -> rank fusion -> ACL re-check -> text
+│   ├── retrieve.py      vector + FTS5 keyword search -> rank fusion -> ACL re-check -> text -> rerank
+│   └── rerank.py        cross-encoder reranker for the top hits (CPU)
 ├── query/         question -> plan -> answer
 │   ├── catalog.py       what the tables hold; allow-listed, parameterised SQL lookups
 │   ├── collections.py   the document collections the planner can search
@@ -40,9 +41,9 @@ company_ai/
 
 scripts/
 ├── ingest/        merge_datasets.py, seed.py, make_feed.py, replay_feed.py, build_tables.py, migrate_ids_v4.py
-├── index/         indexer.py (index worker), search.py (search as a given user)
-├── eval/          eval_plans.py (scores planner plans on tests/plan_cases.json)
-├── playground/    playground.py + playground_ui.html (web UI on 127.0.0.1:8790)
+├── index/         indexer.py (index worker), search.py (search as a given user), build_ann.py (IVF-PQ index)
+├── eval/          eval_plans.py (planner plans), eval_retrieval.py (search quality), make_paraphrases.py, bench_ann.py (exact vs IVF-PQ)
+├── playground/    playground.py + playground_ui.html (web UI on 127.0.0.1:8790); README.md: start / stop / restart
 └── explore/       one-off surveys of the raw data
 tests/             pytest suite + the planner's held-out question set
 data/              not in git: raw downloads, company.db, the LanceDB index (about 26 GB)
@@ -56,12 +57,16 @@ All commands run from the project root with the project's virtualenv; Python tha
 .venv/bin/python -I -m pytest -q tests                      # tests
 .venv/bin/python -I scripts/playground/playground.py data   # web UI, plans with claude:sonnet by default
 .venv/bin/python -I scripts/playground/playground.py data --planner-model qwen2.5:7b   # fully local planner
+# stop: Ctrl+C in its terminal, or pkill -f scripts/playground/playground.py (details: scripts/playground/README.md)
 .venv/bin/python -I scripts/eval/eval_plans.py claude:sonnet --runs 2                    # score the planner
+.venv/bin/python -I scripts/eval/eval_retrieval.py data --set paraphrased --reranker BAAI/bge-reranker-v2-m3-int8   # score search
+.venv/bin/python -I scripts/index/build_ann.py data --index data/index_ann --copy-from data/index   # IVF-PQ on a copy (E34)
 ```
 
 Building the data from scratch: `scripts/ingest/merge_datasets.py data` -> `seed.py data` -> `make_feed.py data`
 -> `replay_feed.py data` -> `build_tables.py` -> `scripts/index/indexer.py data`.
 
-Models: answers use `llama3.2:3b` and embeddings `nomic-embed-text` in Ollama. The planner is a setting
+Models: answers use `llama3.2:3b` and embeddings `nomic-embed-text` in Ollama; an optional reranker
+(`--reranker BAAI/bge-reranker-v2-m3-int8`, CPU, files in `data/models/`) re-scores the top 10 search hits; off by default. The planner is a setting
 (`COMPANY_AI_PLANNER` or `--planner-model`): an Ollama model, `claude:sonnet` (headless Claude Code on the
 developer's own subscription, for development), or `openai:<model>@<url>` for any OpenAI-compatible server.

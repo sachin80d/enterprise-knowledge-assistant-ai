@@ -4,9 +4,10 @@ citations, side panel that opens a source document (access re-checked). Page: sc
 
 Web UI (default):  .venv/bin/python -I scripts/playground/playground.py data            -> http://127.0.0.1:8790
 Console:           .venv/bin/python -I scripts/playground/playground.py data --console
+Start / stop / restart: scripts/playground/README.md
 
 Local only: the web server binds 127.0.0.1. Needs Ollama running (nomic-embed-text + llama3.2:3b).
-Vector search is exact (D30).
+Vector search uses the IVF-PQ index when one exists (D50), else exact. Optional cross-encoder rerank of the top 10 hits (D49): --reranker BAAI/bge-reranker-v2-m3-int8 (off by default: ~5-14 s on this CPU).
 """
 import argparse
 import datetime as dt
@@ -24,21 +25,23 @@ from company_ai.index.chunking import CHUNKER_VERSION  # noqa: E402
 from company_ai.index.embedding import OllamaEmbedder  # noqa: E402
 from company_ai.playground.home import home, open_doc  # noqa: E402
 from company_ai.playground.query_hints import HINTS, LIMITS, PRESET_USERS  # noqa: E402
+from company_ai.retrieval.rerank import DEFAULT_DEPTH, DEFAULT_MODEL, make_reranker  # noqa: E402
 from company_ai.retrieval.retrieve import Retriever  # noqa: E402
 from company_ai.storage.store import DocStore  # noqa: E402
 from company_ai.index.vector_index import VectorIndex  # noqa: E402
 
 STAGES = [("plan_ms", "plan (LLM)"), ("lookup_ms", "table lookups (SQL)"), ("embed_ms", "query embedding"),
           ("vector_ms", "vector search (exact)"), ("keyword_ms", "keyword search (FTS5)"),
-          ("fuse_acl_text_ms", "fusion + ACL re-check + text"), ("answer_ms", "write answer (LLM)"),
+          ("fuse_acl_text_ms", "fusion + ACL re-check + text"), ("rerank_ms", "rerank (cross-encoder, CPU)"),
+          ("answer_ms", "write answer (LLM)"),
           ("checks_ms", "yes/no checks (LLM)")]
 
 
-def build(data):
+def build(data, reranker="off", rerank_depth=DEFAULT_DEPTH):
     store = DocStore(f"{data}/company.db")
     emb = OllamaEmbedder()
     vi = VectorIndex(f"{data}/index", emb.name, emb.dims, CHUNKER_VERSION)
-    return Retriever(store, vi, emb), vi.count()
+    return Retriever(store, vi, emb, reranker=make_reranker(reranker), rerank_depth=rerank_depth), vi.count()
 
 
 def run(rt, answerer, q, user, k, mode="answer", ref_date=None, plan=None):
@@ -58,6 +61,8 @@ def run(rt, answerer, q, user, k, mode="answer", ref_date=None, plan=None):
 def warm(rt, llm):
     t0 = time.perf_counter()
     rt.embedder.embed_query("warm up")
+    if rt.reranker:
+        rt.reranker.score("warm up", ["warm up"])  # loads the cross-encoder
     llm.chat("Reply with OK.", "OK?")  # loads the answer model into memory
     return (time.perf_counter() - t0) * 1000
 
@@ -246,12 +251,15 @@ if __name__ == "__main__":
     ap.add_argument("--port", type=int, default=8790)
     ap.add_argument("--model", default=None, help="Ollama model for answers (default llama3.2:3b or $COMPANY_AI_LLM)")
     ap.add_argument("--planner-model", default=None, help="planner backend: an Ollama model, ollama:<m>, claude:<sonnet|opus>, openai:<m>@<url> (default claude:sonnet or $COMPANY_AI_PLANNER)")
+    ap.add_argument("--reranker", default=os.environ.get("COMPANY_AI_RERANKER", "off"),
+                    help=f"cross-encoder for the top hits, e.g. {DEFAULT_MODEL} (default off, or $COMPANY_AI_RERANKER)")
+    ap.add_argument("--rerank-depth", type=int, default=DEFAULT_DEPTH, help="how many fused hits the reranker re-scores")
     a = ap.parse_args()
-    rt, nvec = build(os.path.abspath(a.data))
+    rt, nvec = build(os.path.abspath(a.data), a.reranker, a.rerank_depth)
     answerer = Answerer(rt, OllamaChat(model=a.model) if a.model else OllamaChat(),
                         planner=make_chat(a.planner_model or PLANNER_MODEL))
     if a.console:
-        print(f"warm-up (both models): {warm(rt, answerer.llm):.0f} ms")
+        print(f"warm-up (models): {warm(rt, answerer.llm):.0f} ms")
         console(rt, answerer, nvec)
     else:
         web(rt, answerer, nvec, a.port)
