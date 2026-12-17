@@ -6,6 +6,12 @@ It answers a question in four stages: **plan** (a model decides which tables and
 answer with citations and verified yes/no checks). `INFO.md` is the design log: every decision (D#), evaluation
 (E#) and known issue (K#).
 
+**Read the book:** [Building an Enterprise RAG System: A Field Guide from One Real Build](https://sachin80d.github.io/enterprise-knowledge-assistant-ai/)
+(19 chapters on the design, measurements and trade-offs of this build; also on
+[claude.ai](https://claude.ai/artifact/12JPwVmvTBfjcJ7Wr5gCHk)).
+**Ready-built data:** [sachin80d/enterprise-knowledge-assistant-data](https://huggingface.co/datasets/sachin80d/enterprise-knowledge-assistant-data)
+on Hugging Face (merged corpus, SQLite store, vector index; about 7.6 GB).
+
 ## Code layout
 
 The library follows a document's path through the system: ingest -> store -> index -> retrieve -> query.
@@ -63,7 +69,13 @@ runs through a locally installed [Claude Code](https://claude.com/claude-code); 
 
 ## Data
 
-The corpus merges three public synthetic-enterprise datasets, all MIT-licensed. Download them into `data/raw/`:
+Quickest start: download the built data into `data/`:
+
+```
+hf download sachin80d/enterprise-knowledge-assistant-data --repo-type dataset --local-dir data
+```
+
+To build it yourself instead: the corpus merges three public synthetic-enterprise datasets, all MIT-licensed. Download them into `data/raw/`:
 
 | Folder | Dataset | Source |
 |---|---|---|
