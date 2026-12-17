@@ -87,9 +87,12 @@ class Retriever:
             params = params + [window[0], window[1]]
         src_sql, src_params = sql_sources(sources)
         acl_sql, params = acl_sql + src_sql, params + src_params
+        # CROSS JOIN pins the join order: FTS match first, then chunks and documents by key. With a plain JOIN and a
+        # source filter, SQLite started from documents and re-ran the MATCH per chunk (260 s vs 0.36 s, K29,
+        # 2026-11-14); same rows either way.
         rows = self.store.db.execute(
-            f"SELECT c.chunk_id FROM chunks_fts JOIN chunks c ON c.chunk_rowid = chunks_fts.rowid "
-            f"JOIN documents d ON d.doc_id = c.doc_id WHERE chunks_fts MATCH ? AND {acl_sql} "
+            f"SELECT c.chunk_id FROM chunks_fts CROSS JOIN chunks c ON c.chunk_rowid = chunks_fts.rowid "
+            f"CROSS JOIN documents d ON d.doc_id = c.doc_id WHERE chunks_fts MATCH ? AND {acl_sql} "
             f"ORDER BY bm25(chunks_fts) LIMIT ?", [q] + params + [k])
         return [r[0] for r in rows]
 

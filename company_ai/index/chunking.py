@@ -112,6 +112,8 @@ def spans(text, source_type=None, target=TARGET_CHARS, max_chars=MAX_CHARS, over
 
 
 def header(doc):
+    # TODO(K30): drop the date (no meaning for semantic search; the date filter column serves date questions).
+    # Needs CHUNKER_VERSION bump + full re-embed + retrieval comparison, so deferred.
     parts = [doc.get("title"), doc.get("source_type"), doc.get("category"), doc.get("date")]
     return " · ".join(str(p) for p in parts if p)
 
