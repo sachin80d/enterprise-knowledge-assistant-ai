@@ -1,4 +1,4 @@
-# Company AI
+# Enterprise Knowledge Assistant AI
 
 A local knowledge assistant over three firms' documents and records (Redwood Inference, Apex Athletics, Inazuma.co).
 It answers a question in four stages: **plan** (a model decides which tables and documents to use), **look up**
