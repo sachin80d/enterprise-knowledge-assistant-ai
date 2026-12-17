@@ -1,0 +1,9 @@
+# Python 3.13; models are served by Ollama (https://ollama.com), see README "Setup"
+lancedb==0.41.0
+pandas==3.1.0
+pyarrow==26.0.0
+numpy==2.5.4
+pypdf==6.21.4
+PyYAML==6.0.3
+fastembed==0.9.1   # optional cross-encoder reranker (CPU)
+pytest

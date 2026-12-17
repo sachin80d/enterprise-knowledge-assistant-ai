@@ -49,6 +49,31 @@ tests/             pytest suite + the planner's held-out question set
 data/              not in git: raw downloads, company.db, the LanceDB index (about 26 GB)
 ```
 
+## Setup
+
+```
+python3.13 -m venv .venv && .venv/bin/pip install -r requirements.txt
+ollama pull nomic-embed-text && ollama pull llama3.2:3b      # embeddings + answer model
+ollama pull qwen2.5:7b                                        # optional: a fully local planner
+```
+
+Hardware it was built on: 16 CPU cores, 30 GB RAM, a 4 GB-VRAM laptop GPU. The default planner, `claude:sonnet`,
+runs through a locally installed [Claude Code](https://claude.com/claude-code); without it, pass
+`--planner-model qwen2.5:7b` (or set `COMPANY_AI_PLANNER`).
+
+## Data
+
+The corpus merges three public synthetic-enterprise datasets, all MIT-licensed. Download them into `data/raw/`:
+
+| Folder | Dataset | Source |
+|---|---|---|
+| `data/raw/enterprisebench/repo` | EnterpriseBench (Inazuma.co) | `git clone https://github.com/ast-fri/EnterpriseBench data/raw/enterprisebench/repo` |
+| `data/raw/enterpriserag-bench` + `data/raw/enterpriserag-bench-repo/repo` | EnterpriseRAG-Bench (Redwood Inference) | [onyx-dot-app/EnterpriseRAG-Bench](https://huggingface.co/datasets/onyx-dot-app/EnterpriseRAG-Bench) on Hugging Face + `git clone https://github.com/onyx-dot-app/EnterpriseRAG-Bench` |
+| `data/raw/orgforge` | OrgForge (Apex Athletics) | [aeriesec/orgforge](https://huggingface.co/datasets/aeriesec/orgforge) on Hugging Face |
+
+Copyright for each dataset stays with its authors (ast-fri; DanswerAI, Inc.; Aerie Security) under their MIT licences.
+The questions in `tests/` are derived from these datasets.
+
 ## Running
 
 All commands run from the project root with the project's virtualenv; Python that reads `data/raw/` runs with `-I`.
@@ -70,3 +95,7 @@ Models: answers use `llama3.2:3b` and embeddings `nomic-embed-text` in Ollama; a
 (`--reranker BAAI/bge-reranker-v2-m3-int8`, CPU, files in `data/models/`) re-scores the top 10 search hits; off by default. The planner is a setting
 (`COMPANY_AI_PLANNER` or `--planner-model`): an Ollama model, `claude:sonnet` (headless Claude Code on the
 developer's own subscription, for development), or `openai:<model>@<url>` for any OpenAI-compatible server.
+
+## License
+
+MIT, see `LICENSE`.
