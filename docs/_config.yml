@@ -1,5 +1,15 @@
 title: Building an Enterprise RAG System
 description: A field guide from one real build - ingestion, access control, chunking, hybrid search, reranking, query planning, evaluation and operations for a 2-million-chunk RAG system.
+url: https://sachin80d.github.io
+baseurl: /enterprise-knowledge-assistant-ai
+author: Sachin Dalal
+twitter:
+  card: summary_large_image
+defaults:
+  - scope:
+      path: ""
+    values:
+      image: /assets/og.jpg
 remote_theme: just-the-docs/just-the-docs@v0.10.1
 plugins:
   - jekyll-remote-theme
